@@ -89,13 +89,12 @@ const mediasoupClient = require('mediasoup-client');
 const http = require('http');
 const path = require('path');
 const axios = require('axios');
-const ngrok = require('@ngrok/ngrok');
 const jwt = require('jsonwebtoken');
 const fs = require('fs');
 const sanitizeFilename = require('sanitize-filename');
 const helmet = require('helmet');
 const config = require('./config');
-const { generateTurnCredentials } = config;
+const { generateTurnCredentials } = require('./lib/turnCredentials');
 const checkXSS = require('./XSS');
 const mime = require('mime-types');
 const Host = require('./Host');
@@ -928,6 +927,10 @@ const filesPath = [
     views.meetingEnded,
     views.pricing,
     views.freeDashboard,
+    views.privacy,
+    views.about,
+    views.permission,
+    views.notFound,
 ];
 
 const htmlInjector = new HtmlInjector(filesPath, config.ui.brand, APP_VERSION);
@@ -2589,6 +2592,7 @@ app.get(restApi.basePath + '/stats', (req, res) => {
     // ####################################################
 
     async function ngrokStart() {
+        const ngrok = require('@ngrok/ngrok');
         try {
             await ngrok.authtoken(config?.integrations?.ngrok?.authToken);
             const listener = await ngrok.forward({ addr: config?.server?.listen?.port });
@@ -2655,7 +2659,11 @@ app.get(restApi.basePath + '/stats', (req, res) => {
             await createWorkers();
         } catch (err) {
             log.error('Create Worker ERROR --->', err);
-            process.exit(1);
+            if (process.env.SKIP_MEDIASOUP_WORKERS === '1') {
+                log.warn('SKIP_MEDIASOUP_WORKERS=1 - continuing without video workers (local testing only)');
+            } else {
+                process.exit(1);
+            }
         }
     })();
 
@@ -3168,7 +3176,7 @@ app.get(restApi.basePath + '/stats', (req, res) => {
             try {
                 const createWebRtcTransport = await room.createWebRtcTransport(socket.id);
                 const turnCredentials = generateTurnCredentials();
-                callback({ ...createWebRtcTransport, iceServers: [turnCredentials] });
+                callback({ ...createWebRtcTransport, iceServers: turnCredentials ? [turnCredentials] : [] });
             } catch (err) {
                 log.warn('Create WebRTC Transport warning', { error: err.message, peerInfo });
                 callback({ error: err.message });
@@ -6141,6 +6149,7 @@ async function gracefulShutdown(signal) {
 
         // 8. Close ngrok if active
         if (config?.integrations?.ngrok?.enabled) {
+            const ngrok = require('@ngrok/ngrok');
             log.debug('Closing ngrok tunnel...');
             await ngrok.kill();
         }
